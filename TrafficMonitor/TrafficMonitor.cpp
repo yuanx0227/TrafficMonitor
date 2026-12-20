@@ -1103,7 +1103,13 @@ BOOL CTrafficMonitorApp::InitInstance()
 
     CTrafficMonitorDlg dlg;
     m_pMainWnd = &dlg;
+    const auto exit_log = m_config_dir + L"exit.log";
+    CString lifecycle;
+    lifecycle.Format(L"pid=%lu start", GetCurrentProcessId());
+    CCommon::WriteLog(lifecycle, exit_log.c_str());
     INT_PTR nResponse = dlg.DoModal();
+    lifecycle.Format(L"pid=%lu main dialog returned result=%Id", GetCurrentProcessId(), nResponse);
+    CCommon::WriteLog(lifecycle, exit_log.c_str());
     if (nResponse == IDOK)
     {
         // TODO: 在此放置处理何时用

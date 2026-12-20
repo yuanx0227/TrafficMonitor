@@ -5,6 +5,7 @@
 #pragma once
 #pragma comment (lib, "iphlpapi.lib")
 
+#include <atomic>
 #include "NetworkInfoDlg.h"
 #include "afxwin.h"
 #include "StaticEx.h"
@@ -62,15 +63,13 @@ protected:
     DWORD m_dwSize{};	//m_pIfTable实际分配的字节数。GetIfTable失败时会把所需大小写回它的size参数，
                         //所以调用GetIfTable时必须使用局部变量，不能直接传&m_dwSize
     int m_connection_selected{ 0 }; //要显示流量的连接的序号
-    //保护 m_pIfTable / m_dwSize / m_connections / m_connection_selected 的临界区。
-    //IniConnection() 会被 UI 线程（OnPowerBroadcast 的定时器、菜单、OnInitDialog）和监控线程
-    //（DoMonitorAcquisition 的恢复分支）并发调用，而这些成员原先没有任何同步保护，
-    //并发时会产生 double-free / use-after-free，进而导致 0xC0000374 堆损坏崩溃。
-    //CRITICAL_SECTION 可重入，因此 IniConnection 内部再调用 GetConnection/AutoSelect/
-    //IniConnectionMenu 等同样加锁的函数是安全的。
+    // UI 线程负责重建，采集线程负责读取；两者使用同一把可重入锁。
     CCriticalSection m_conn_critical;
-    unsigned __int64 m_in_bytes{};        //当前已接收的字节数
-    unsigned __int64 m_out_bytes{};   //当前已发送的字节数
+    vector<string> m_adapter_names; // 排序后的适配器集合，枚举顺序变化不触发刷新
+    vector<std::pair<DWORD, DWORD>> m_interface_state; // 表中每一行的接口 ID 和运行状态
+    enum class NetworkAction : WPARAM { None, Refresh, AutoSelect };
+    bool ConnectionStateChanged() const;
+    NetworkAction SampleNetwork(ULONGLONG& received, ULONGLONG& sent, DWORD& error);
     unsigned __int64 m_last_in_bytes{}; //上次已接收的字节数
     unsigned __int64 m_last_out_bytes{};    //上次已发送的字节数
 
@@ -139,8 +138,10 @@ protected:
 
     void DoMonitorAcquisition();    //获取一次监控信息
     static UINT MonitorThreadCallback(LPVOID dwUser);   //获取监控信息的线程函数
-    bool m_monitor_data_required{ false };          //线程中需要获取监控数据标志，当需要获取监控数据时置为true，获取到一次监控数据时置为false
-    bool m_is_thread_exit{ false }; //线程退出标志
+    std::atomic<bool> m_monitor_data_required{ false };
+    std::atomic<bool> m_update_pending{ false }; // UI 尚未处理上一次采样
+    bool m_monitor_started{};
+    std::atomic<bool> m_is_thread_exit{ false }; //线程退出标志
     CEvent m_threadExitEvent;       //用于通知主线程工作线程已退出
 public:
     void ExitMonitorThread();       //停止监控线程
@@ -214,6 +215,8 @@ public:
 protected:
     // 生成的消息映射函数
     virtual BOOL OnInitDialog();
+    LRESULT WindowProc(UINT message, WPARAM wParam, LPARAM lParam) override;
+    bool m_closing{};
     //  afx_msg void OnPaint();
     afx_msg HCURSOR OnQueryDragIcon();
     DECLARE_MESSAGE_MAP()
